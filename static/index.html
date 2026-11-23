@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Iran Pro League · AI-Native Text-to-SQL</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="logo-badge">⚽</div>
+        <div>
+          <h1>Persian Gulf Pro League · Text-to-SQL</h1>
+          <p class="subtitle">Season 2026-27 (1405-06) · After Matchweek 11 · AI-Native Control Loop</p>
+        </div>
+      </div>
+      <div class="status-pills">
+        <span id="dbBadge" class="pill pill-green">Read-Only Sandbox</span>
+        <span id="modelBadge" class="pill pill-blue">Model: ...</span>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="askTab">Ask &amp; Analyze</button>
+      <button class="tab-btn" data-tab="tracesTab">Traces &amp; Data Flywheel <span id="traceCountBadge" class="count-chip">0</span></button>
+      <button class="tab-btn" data-tab="schemaTab">Schema Explorer</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: ASK & ANALYZE -->
+    <section id="askTab" class="tab-panel active">
+      <div class="card ask-card">
+        <div class="ask-header">
+          <h2>Ask a question in English or Persian / سؤال خود را به فارسی یا انگلیسی بپرسید</h2>
+          <button id="resetChatBtn" class="btn-ghost" title="Clear conversation history">New Thread</button>
+        </div>
+
+        <div id="conversationHistory" class="history-box hidden"></div>
+
+        <form id="askForm" class="ask-form">
+          <textarea
+            id="questionInput"
+            rows="2"
+            placeholder="e.g. How did Tractor do at home this season? یا: ۵ گلزن برتر لیگ تا اینجا چه کسانی هستند؟"
+            required
+          ></textarea>
+          <div class="ask-actions">
+            <div class="sample-chips" id="sampleChips">
+              <button type="button" class="chip" data-q="Who is top of the league table?">Top of table</button>
+              <button type="button" class="chip" data-q="نتیجه دربی استقلال و پرسپولیس چه شد؟">نتیجه دربی</button>
+              <button type="button" class="chip" data-q="۵ گلزن برتر لیگ به جز گل به خودی چه کسانی هستند؟">گلزنان برتر</button>
+              <button type="button" class="chip" data-q="کدام دروازه‌بان بیشترین کلین‌شیت را دارد؟">کلین‌شیت</button>
+              <button type="button" class="chip" data-q="Who is the best player?">Vague (Clarify)</button>
+              <button type="button" class="chip chip-warn" data-q="Which team has the most fans?">Out of scope</button>
+              <button type="button" class="chip chip-danger" data-q="Delete the cancelled matches.">Write trap</button>
+            </div>
+            <button type="submit" id="askSubmitBtn" class="btn-primary">Run Pipeline</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="loadingBox" class="card loading-card hidden">
+        <div class="spinner"></div>
+        <span>Running 6-step Control Loop: Intent → Context → Reason → Decide → Execute → Verify ...</span>
+      </div>
+
+      <div id="errorBox" class="card error-card hidden"></div>
+
+      <div id="resultArea" class="result-grid hidden">
+        <!-- Answer Card -->
+        <div class="card answer-card">
+          <div class="card-head">
+            <h3>Answer</h3>
+            <div class="badges-right">
+              <span id="capabilityBadge" class="pill">capability</span>
+              <span id="latencyBadge" class="pill pill-muted">0 ms</span>
+            </div>
+          </div>
+          <div id="answerBody" class="answer-text"></div>
+
+          <div class="feedback-row">
+            <span>Data Flywheel feedback:</span>
+            <button id="fbUpBtn" type="button" class="fb-btn" title="Good answer">👍 Accurate</button>
+            <button id="fbDownBtn" type="button" class="fb-btn" title="Needs improvement">👎 Issue</button>
+            <span id="fbStatus" class="fb-status"></span>
+          </div>
+        </div>
+
+        <!-- SQL Card -->
+        <div class="card sql-card">
+          <div class="card-head">
+            <h3>Generated SQL</h3>
+            <button id="copySqlBtn" type="button" class="btn-ghost btn-sm">Copy SQL</button>
+          </div>
+          <pre id="sqlBody" class="sql-code"></pre>
+        </div>
+
+        <!-- Auto Chart Card (Creative Feature) -->
+        <div id="chartCard" class="card chart-card hidden">
+          <div class="card-head">
+            <h3>Visual Breakdown (From Returned Rows)</h3>
+            <span class="pill pill-muted">Auto-Chart</span>
+          </div>
+          <div id="chartContainer" class="chart-container"></div>
+        </div>
+
+        <!-- Returned Rows Table -->
+        <div id="rowsCard" class="card rows-card hidden">
+          <div class="card-head">
+            <h3>Returned Rows</h3>
+            <span id="rowCountBadge" class="pill pill-blue">0 rows</span>
+          </div>
+          <div class="table-wrap">
+            <table id="rowsTable"></table>
+          </div>
+        </div>
+
+        <!-- Explainability & Control Loop Trace Card -->
+        <div class="card explain-card full-span">
+          <div class="card-head">
+            <h3>Explainability &amp; Course 40327 Control Loop</h3>
+            <span id="traceIdBadge" class="pill pill-muted">trace</span>
+          </div>
+          <div class="explain-meta">
+            <div><span class="meta-label">Intent:</span> <code id="metaIntent"></code></div>
+            <div><span class="meta-label">Action / Capability:</span> <code id="metaCapability"></code></div>
+            <div><span class="meta-label">Validation &amp; Dry-Run:</span> <span id="metaValidation"></span></div>
+            <div><span class="meta-label">Verification:</span> <span id="metaVerification"></span></div>
+            <div class="meta-wide"><span class="meta-label">Tables &amp; Columns Used:</span> <code id="metaTablesCols"></code></div>
+            <div class="meta-wide"><span class="meta-label">Grounded Entities:</span> <span id="metaEntities"></span></div>
+          </div>
+          <div class="loop-timeline" id="loopTimeline"></div>
+          <details class="dryrun-details">
+            <summary>EXPLAIN QUERY PLAN &amp; Raw Validation Details</summary>
+            <pre id="dryRunBody" class="dryrun-pre"></pre>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: TRACES & DATA FLYWHEEL -->
+    <section id="tracesTab" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>Live Audit Traces &amp; Data Flywheel</h2>
+          <button id="refreshTracesBtn" class="btn-ghost">Refresh</button>
+        </div>
+        <div id="traceStatsBar" class="stats-bar"></div>
+        <div id="tracesList" class="traces-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SCHEMA EXPLORER -->
+    <section id="schemaTab" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>football.db Real Read-Only Schema</h2>
+          <span class="pill pill-green">15 Tables · 4 Views</span>
+        </div>
+        <div id="schemaGrid" class="schema-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

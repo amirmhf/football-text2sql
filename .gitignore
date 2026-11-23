@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.idea/
+.vscode/
+eval/eval_report.json
+eval/eval_report.md
+eval/live_traces.md

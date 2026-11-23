@@ -1,0 +1,1 @@
+"""AI-Native Text-to-SQL package for football.db."""
