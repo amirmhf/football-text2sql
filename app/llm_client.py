@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from openai import OpenAI
 
 from app.config import settings
@@ -28,7 +30,6 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
         return None
     stripped = text.strip()
 
-    # Try direct parse
     try:
         obj = json.loads(stripped)
         if isinstance(obj, dict):
@@ -36,7 +37,6 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
     except Exception:
         pass
 
-    # Strip ```json ... ``` fences
     fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", stripped, flags=re.DOTALL | re.IGNORECASE)
     if fenced:
         try:
@@ -46,7 +46,6 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
         except Exception:
             pass
 
-    # Fallback: find outermost { ... }
     first = stripped.find("{")
     last = stripped.rfind("}")
     if first != -1 and last != -1 and last > first:
@@ -61,10 +60,11 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
 
 
 class GapGPTClient:
-    """OpenAI-compatible client configured for GapGPT (or any OpenAI-compatible gateway)."""
+    """OpenAI-compatible client configured for GapGPT (ignores broken OS socks:// proxy env by default)."""
 
     def __init__(self) -> None:
         self._client: OpenAI | None = None
+        self._http_client: httpx.Client | None = None
 
     def _get_client(self) -> OpenAI:
         if not settings.llm_api_key:
@@ -72,10 +72,16 @@ class GapGPTClient:
                 "LLM_API_KEY is not set. Please configure LLM_API_KEY in .env or environment variables."
             )
         if self._client is None:
+            trust_env = os.getenv("LLM_TRUST_ENV", "false").lower() == "true"
+            self._http_client = httpx.Client(
+                trust_env=trust_env,
+                timeout=settings.llm_timeout_sec,
+            )
             self._client = OpenAI(
                 base_url=settings.llm_base_url,
                 api_key=settings.llm_api_key,
                 timeout=settings.llm_timeout_sec,
+                http_client=self._http_client,
             )
         return self._client
 
@@ -97,16 +103,22 @@ class GapGPTClient:
         if expect_json:
             kwargs["response_format"] = {"type": "json_object"}
 
-        try:
-            resp = client.chat.completions.create(**kwargs)
-        except Exception as exc:
-            # Some providers/models behind gateways reject response_format={"type":"json_object"}.
-            if expect_json and "response_format" in str(exc).lower():
-                kwargs.pop("response_format", None)
+        resp = None
+        for _ in range(3):
+            try:
                 resp = client.chat.completions.create(**kwargs)
-            else:
+                break
+            except Exception as exc:
+                err_low = str(exc).lower()
+                if "response_format" in err_low and "response_format" in kwargs:
+                    kwargs.pop("response_format", None)
+                    continue
+                if "temperature" in err_low and "temperature" in kwargs:
+                    kwargs.pop("temperature", None)
+                    continue
                 raise
 
+        assert resp is not None
         latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
         content = (resp.choices[0].message.content or "").strip()
         usage = getattr(resp, "usage", None)

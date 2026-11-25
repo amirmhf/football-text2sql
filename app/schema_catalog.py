@@ -35,13 +35,10 @@ def _ro_introspection_authorizer(
     db_name: str | None,
     trigger_name: str | None,
 ) -> int:
-    # Allow read-only introspection on startup (including sqlite_master and pragma_table_info)
-    allowed_actions = {
-        sqlite3.SQLITE_SELECT,
-        sqlite3.SQLITE_READ,
-        sqlite3.SQLITE_FUNCTION,
-    }
-    if action in allowed_actions:
+    # Allow read-only introspection on startup (sqlite_master + table_info)
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION):
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_PRAGMA and (arg1 or "").lower() == "table_info":
         return sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY
 
@@ -71,7 +68,6 @@ def load_schema_catalog(db_path: Path) -> SchemaCatalog:
 
         for name, rtype, sql in rows:
             rel_lower = name.lower()
-            # pragma_table_info table-valued function works under SELECT/READ authorizer
             col_rows = con.execute(f'SELECT name FROM pragma_table_info("{name}")').fetchall()
             cols = [c[0].lower() for c in col_rows]
             tables[rel_lower] = cols

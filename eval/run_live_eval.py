@@ -184,7 +184,7 @@ def main() -> None:
     results: list[dict[str, Any]] = []
     passed_count = 0
 
-    with httpx.Client(timeout=90.0) as client:
+    with httpx.Client(timeout=90.0, trust_env=False) as client:
         # Health check first
         h = client.get(f"{base_url}/api/health")
         h.raise_for_status()

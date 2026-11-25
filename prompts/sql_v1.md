@@ -20,12 +20,14 @@ You will receive:
    - Join `v_team_match` and `lineup` on BOTH `match_id` AND `team_id`.
    - Filter `match.status = 'finished'` for played-match counts, clean sheets, and coach formations (`v_team_match` also contains the 1 `awarded` match).
 4. **Use the exact names/IDs from `grounded_entities`** whenever a Persian player, coach, referee, stadium, or team name is mentioned (because Persian spacing/ZWNJ in `football.db` may differ from the user's spelling).
-5. **Output Shape & Ordering Best Practices:**
-   - Include clear identifying context columns alongside counts/aggregates (for example: `team` with stats, `player` + `team` + `stat`, `round, match_date, home, away, home_goals, away_goals` for a match score).
-   - When the question asks for "top N", use `LIMIT N` with deterministic tie-breakers (`ORDER BY metric DESC, name ASC`).
-   - When the question asks "which team / which coach / which referee" (e.g. most red cards, most yellow cards, most clean sheets, most late goals, most minutes) without specifying "only the single top 1":
-     - If it asks "top of the league table" (singular position #1), use `LIMIT 1`.
-     - If it asks "which X has the most Y" where ties or top contenders matter, returning the ordered ranking (or top 3–5, or full ordered table for team-level card counts) with `ORDER BY metric DESC` is helpful—use `LIMIT` only when appropriate (e.g., `LIMIT 1` for singular "top of the table", `LIMIT 3` or `LIMIT 5` for large lists like players/goalkeepers/referees, or ordered full list for compact team breakdowns).
+5. **Clean Output Projection & Ordering Rules:**
+   - **Never use `SELECT *`.** Select only the concise, human-readable columns that directly answer the question.
+   - **Do NOT include internal surrogate IDs** (`player_id`, `team_id`, `coach_id`, `referee_id`, `stadium_id`) in the `SELECT` list unless the user explicitly asks for IDs (use them in `JOIN` and `GROUP BY` only).
+   - **Do NOT duplicate team names** (do not output both `team` and `team_fa` in the same row unless requested; prefer `team` in English or `team_fa` if matching a Persian query).
+   - **Do NOT include filtered-constant columns** (e.g., if `WHERE m.status = 'finished'` is used, omit `m.status` from `SELECT`).
+   - For standings or top-of-table questions, project key summary columns (such as team name, matches played, points, and goal difference) rather than all 11 columns of `v_standings`.
+   - Include helpful identifying context columns alongside metrics (e.g. `player` + `team` + `metric`, or `round, match_date, home, away, home_goals, away_goals` for a match score).
+   - When the question asks for "top N", use `LIMIT N` with deterministic tie-breakers (`ORDER BY metric DESC, name ASC`). For singular "top of the table", use `LIMIT 1`. For "which X has the most Y", order by `metric DESC` and use an appropriate `LIMIT` (or ordered breakdown for compact entities).
    - Keep column aliases clean and human-readable in English `snake_case`.
 
 ## Output Format (STRICT JSON ONLY)
