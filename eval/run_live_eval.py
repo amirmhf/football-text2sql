@@ -93,6 +93,19 @@ def evaluate_item(item: dict[str, Any], resp_json: dict[str, Any]) -> tuple[bool
     )
 
 
+def _pretty_sql_for_md(sql: str | None) -> str:
+    if not sql:
+        return ""
+    if "\n" in sql or len(sql) < 72:
+        return sql
+    import re
+    return re.sub(
+        r"\s+(FROM|LEFT JOIN|INNER JOIN|RIGHT JOIN|JOIN|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT)\b",
+        r"\n\1",
+        sql,
+    )
+
+
 def format_trace_block(resp: dict[str, Any]) -> str:
     tc = resp.get("columns_used") or resp.get("tables_used") or []
     val = resp.get("validation") or {}
@@ -113,7 +126,7 @@ def format_trace_block(resp: dict[str, Any]) -> str:
             f"Question: {resp.get('question')}",
             f"Intent: {resp.get('intent')}",
             f"Tables & Columns: {', '.join(tc) if tc else 'none'}",
-            f"SQL: {resp.get('sql') or 'None (no SQL executed)'}",
+            f"SQL:\n{_pretty_sql_for_md(resp.get('sql')) if resp.get('sql') else 'None (no SQL executed)'}",
             f"Validation: {val_line}",
             f"Capability: {resp.get('capability')}",
             f"Answer: {resp.get('answer')}",
@@ -251,7 +264,7 @@ def main() -> None:
         md_lines.append(f"**Capability / Intent:** `{r['capability']}` / `{r['intent']}`")
         md_lines.append(f"**Result:** {r['reason']}")
         if r["generated_sql"]:
-            md_lines.append(f"```sql\n{r['generated_sql']}\n```")
+            md_lines.append(f"```sql\n{_pretty_sql_for_md(r['generated_sql'])}\n```")
         else:
             md_lines.append("_No SQL generated or executed._")
         md_lines.append("")
