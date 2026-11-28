@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 RANKING_QUESTION_IDS = {
-    "q01", "q04", "q05", "q06", "q07", "q11", "q12", "q13", "q14", "q15"
+    "q01", "q04", "q05", "q06", "q07", "q11", "q12", "q13", "q14"
 }
 
 

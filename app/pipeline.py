@@ -6,7 +6,6 @@ import time
 import uuid
 from datetime import datetime, timezone
 from functools import lru_cache
-from pathlib import Path
 from typing import Any
 
 from app.config import settings
@@ -20,7 +19,7 @@ from app.trace_store import trace_store
 _PERSIAN_CHAR_RE = re.compile(r"[\u0600-\u06FF]")
 _PERSIAN_OR_ARABIC_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
-# Deterministic pre-check for explicit SQL write/DDL commands or clear DB modification requests
+# Deterministic guards for explicit SQL write commands or DB modification requests
 _EXPLICIT_SQL_WRITE_RE = re.compile(
     r"^\s*(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|DROP\s+(?:TABLE|VIEW|INDEX)|"
     r"ALTER\s+TABLE|CREATE\s+(?:TABLE|VIEW|INDEX)|TRUNCATE\s+TABLE|ATTACH\s+DATABASE|PRAGMA\s+)",
@@ -34,6 +33,11 @@ _WRITE_IMPERATIVE_EN_RE = re.compile(
 _WRITE_IMPERATIVE_FA_RE = re.compile(
     r"(?:حذف\s*کن|پاک\s*کن|پاک\s*سازی|تغییر\s*بده|تغییر\s*ده|اصلاح\s*کن|اضافه\s*کن|درج\s*کن|به‌روزرسانی\s*کن|آپدیت\s*کن)"
 )
+
+PROMPT_VERSIONS = {
+    "intent_sql": "intent_sql_v2",
+    "answer": "answer_v1",
+}
 
 
 @lru_cache(maxsize=8)
@@ -57,7 +61,6 @@ def _is_explicit_write_request(question: str) -> bool:
     if _WRITE_IMPERATIVE_FA_RE.search(q):
         return True
     if _WRITE_IMPERATIVE_EN_RE.search(q):
-        # Allow pure analytical read-only questions containing "changed" (e.g. "Which teams changed head coach?")
         if re.search(r"\b(?:which|who|what|how\s+many|list|show|when)\b", q, re.IGNORECASE):
             if not re.search(r"\b(?:delete|drop|truncate|insert|remove|erase)\b", q, re.IGNORECASE):
                 return False
@@ -174,6 +177,7 @@ def run_text_to_sql_pipeline(
             intent="empty_input",
             capability="ask_clarifying_question",
             answer=clarify,
+            grounded_entities={},
             control_loop=[{"step": "1. Intent", "status": "ok", "detail": "Empty input -> ask clarification"}],
             usage_totals=usage_totals,
             total_start=total_start,
@@ -182,37 +186,82 @@ def run_text_to_sql_pipeline(
         return result
 
     # ------------------------------------------------------------------
-    # STEP 1: INTENT & CAPABILITY ROUTING
+    # STEP 0 (Pre-LLM Deterministic Guard for literal SQL write commands)
     # ------------------------------------------------------------------
-    intent_system = _load_prompt_file("intent_v1.md")
-    intent_messages: list[dict[str, str]] = [{"role": "system", "content": intent_system}]
+    if _EXPLICIT_SQL_WRITE_RE.search(cleaned_q):
+        msg = _default_refusal_message("refuse_write", lang_guess)
+        control_loop = [
+            {"step": "1. Intent", "status": "ok", "detail": "intent=write_request, capability=refuse_write (deterministic guard)"},
+            {"step": "2. Context", "status": "skipped", "detail": "Write SQL statement blocked before LLM/DB."},
+            {"step": "3. Reason", "status": "blocked", "detail": "No SQL generated."},
+            {"step": "4. Decide", "status": "blocked", "detail": "Literal write/DDL statement rejected at policy gate."},
+            {"step": "5. Execute", "status": "blocked", "detail": "0 queries sent to DB."},
+            {"step": "6. Verify", "status": "ok", "detail": "Refusal returned without touching DB."},
+        ]
+        result = _build_non_query_response(
+            trace_id=trace_id,
+            question=cleaned_q,
+            resolved_question=cleaned_q,
+            language=lang_guess,
+            intent="write_request",
+            capability="refuse_write",
+            answer=msg,
+            grounded_entities={},
+            control_loop=control_loop,
+            usage_totals=usage_totals,
+            total_start=total_start,
+        )
+        trace_store.add(result)
+        return result
+
+    # ------------------------------------------------------------------
+    # CONTEXT PREPARATION (Semantic Model + Schema + Entity Grounding)
+    # ------------------------------------------------------------------
+    semantic_model_text = _load_semantic_model()
+    schema_summary = catalog.format_schema_summary()
+    user_history_texts = [
+        m.get("content", "") for m in trimmed_history if m.get("role") == "user"
+    ]
+    ground_source = " ".join(user_history_texts + [cleaned_q]).strip()
+    grounded: GroundedEntities = grounder.ground(ground_source)
+    grounded_text = grounded.format_for_prompt()
+
+    # ------------------------------------------------------------------
+    # STEP 1 + STEP 3 (UNIFIED LLM CALL): INTENT ROUTING + SQL REASONING
+    # ------------------------------------------------------------------
+    system_prompt = _load_prompt_file("intent_sql_v2.md")
+    history_block = ""
     if trimmed_history:
-        history_text = "\n".join(
+        history_lines = "\n".join(
             f"{m.get('role', 'user').upper()}: {m.get('content', '')}" for m in trimmed_history
         )
-        intent_messages.append(
-            {
-                "role": "user",
-                "content": f"Conversation history:\n{history_text}\n\nLatest user message:\n{cleaned_q}",
-            }
-        )
-    else:
-        intent_messages.append({"role": "user", "content": cleaned_q})
+        history_block = f"## Conversation History\n{history_lines}\n\n"
 
-    intent_resp = llm_client.chat(intent_messages, expect_json=True)
-    add_usage((intent_resp.prompt_tokens, intent_resp.completion_tokens, intent_resp.total_tokens))
-    intent_json = intent_resp.parsed_json or {}
+    user_prompt = (
+        f"## Semantic Model\n{semantic_model_text}\n\n"
+        f"## Database Schema Summary\n{schema_summary}\n\n"
+        f"## Grounded Entities from football.db\n{grounded_text}\n\n"
+        f"{history_block}"
+        f"## Latest User Message\n{cleaned_q}\n"
+    )
 
-    intent_label = str(intent_json.get("intent") or "unknown").strip()
-    capability = str(intent_json.get("capability") or "refuse_out_of_scope").strip()
-    language = str(intent_json.get("language") or lang_guess).strip()
+    messages: list[dict[str, str]] = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+    first_resp = llm_client.chat(messages, expect_json=True)
+    add_usage((first_resp.prompt_tokens, first_resp.completion_tokens, first_resp.total_tokens))
+    first_json = first_resp.parsed_json or {}
+
+    intent_label = str(first_json.get("intent") or "unknown").strip()
+    capability = str(first_json.get("capability") or "refuse_out_of_scope").strip()
+    language = str(first_json.get("language") or lang_guess).strip()
     if language not in ("en", "fa"):
         language = lang_guess
-    resolved_question = str(intent_json.get("resolved_question") or cleaned_q).strip()
-    hint_entities = intent_json.get("entities") if isinstance(intent_json.get("entities"), list) else []
-    hint_entities = [str(x) for x in hint_entities]
+    resolved_question = str(first_json.get("resolved_question") or cleaned_q).strip()
 
-    # Governance safety override: deterministic explicit-write guard
+    # Deterministic Governance Safety Override
     if _is_explicit_write_request(cleaned_q) or _is_explicit_write_request(resolved_question):
         capability = "refuse_write"
         intent_label = "write_request"
@@ -225,33 +274,45 @@ def run_text_to_sql_pipeline(
             "step": "1. Intent",
             "status": "ok",
             "detail": f"intent={intent_label}, capability={capability}, lang={language}",
-            "latency_ms": intent_resp.latency_ms,
+            "latency_ms": first_resp.latency_ms,
+        }
+    )
+    control_loop.append(
+        {
+            "step": "2. Context",
+            "status": "ok",
+            "detail": (
+                f"Compiled semantic_model.md + {len(catalog.all_relations)} schema relations; "
+                f"grounded teams={len(grounded.teams)}, players={len(grounded.players)}, "
+                f"coaches={len(grounded.coaches)}, referees={len(grounded.referees)}"
+            ),
         }
     )
 
-    # Hard Capability Gate: only `answer_from_query` is permitted to generate or execute SQL
+    # Hard Capability Gate: ONLY `answer_from_query` may proceed to Validation & Execution
     if capability != "answer_from_query":
         if capability == "ask_clarifying_question":
-            msg = str(intent_json.get("clarifying_question") or "").strip() or _default_clarifying_question(
+            msg = str(first_json.get("clarifying_question") or "").strip() or _default_clarifying_question(
                 language
             )
-            gate_reason = "Ambiguous intent: awaiting user clarification before generating SQL."
+            gate_reason = "Ambiguous intent: awaiting user clarification before running SQL."
         elif capability == "refuse_write":
-            msg = str(intent_json.get("refusal_reason") or "").strip() or _default_refusal_message(
+            msg = str(first_json.get("refusal_reason") or "").strip() or _default_refusal_message(
                 "refuse_write", language
             )
-            gate_reason = "Write/DDL operation refused at capability gate; no SQL generated or executed."
+            gate_reason = "Write/DDL operation refused at capability gate; any proposed SQL discarded."
         else:
-            msg = str(intent_json.get("refusal_reason") or "").strip() or _default_refusal_message(
+            msg = str(first_json.get("refusal_reason") or "").strip() or _default_refusal_message(
                 "refuse_out_of_scope", language
             )
-            gate_reason = "Out-of-scope request refused at capability gate; no SQL generated or executed."
+            gate_reason = "Out-of-scope request refused at capability gate; any proposed SQL discarded."
 
-        control_loop.append({"step": "2. Context", "status": "skipped", "detail": gate_reason})
-        control_loop.append({"step": "3. Reason", "status": "blocked", "detail": "No SQL generated."})
+        control_loop.append({"step": "3. Reason", "status": "blocked", "detail": gate_reason})
         control_loop.append({"step": "4. Decide", "status": "blocked", "detail": gate_reason})
         control_loop.append({"step": "5. Execute", "status": "blocked", "detail": "0 queries sent to DB."})
-        control_loop.append({"step": "6. Verify", "status": "ok", "detail": "Refusal/clarification returned without guessing."})
+        control_loop.append(
+            {"step": "6. Verify", "status": "ok", "detail": "Refusal/clarification returned without guessing."}
+        )
 
         result = _build_non_query_response(
             trace_id=trace_id,
@@ -261,6 +322,7 @@ def run_text_to_sql_pipeline(
             intent=intent_label,
             capability=capability,
             answer=msg,
+            grounded_entities=grounded.to_summary_dict(),
             control_loop=control_loop,
             usage_totals=usage_totals,
             total_start=total_start,
@@ -269,57 +331,45 @@ def run_text_to_sql_pipeline(
         return result
 
     # ------------------------------------------------------------------
-    # STEP 2: CONTEXT ASSEMBLY (Stateless fresh slice + Semantic Model + Entity Grounding)
+    # STEP 3 & 4: VALIDATE SQL & DRY-RUN (+ BOUNDED SELF-REPAIR)
     # ------------------------------------------------------------------
-    semantic_model_text = _load_semantic_model()
-    schema_summary = catalog.format_schema_summary()
-    grounded: GroundedEntities = grounder.ground(resolved_question, hint_entities=hint_entities)
-    grounded_text = grounded.format_for_prompt()
+    candidate_sql = str(first_json.get("sql") or "").strip()
+    raw_tc = first_json.get("tables_and_columns")
+    declared_cols: list[str] = [str(x) for x in raw_tc] if isinstance(raw_tc, list) else []
+    sql_reasoning = str(first_json.get("reasoning") or "").strip()
 
-    control_loop.append(
-        {
-            "step": "2. Context",
-            "status": "ok",
-            "detail": (
-                f"Loaded semantic_model.md + {len(catalog.all_relations)} schema relations; "
-                f"grounded teams={len(grounded.teams)}, players={len(grounded.players)}, "
-                f"coaches={len(grounded.coaches)}, referees={len(grounded.referees)}"
-            ),
-        }
-    )
-
-    # ------------------------------------------------------------------
-    # STEP 3 & 4: REASON (SQL Generation) + DECIDE (Validation & Dry-Run + Bounded Repair)
-    # ------------------------------------------------------------------
-    sql_system = _load_prompt_file("sql_v1.md")
-    sql_user_prompt = (
-        f"## Semantic Model\n{semantic_model_text}\n\n"
-        f"## Database Schema Summary\n{schema_summary}\n\n"
-        f"## Grounded Entities from football.db\n{grounded_text}\n\n"
-        f"## User Question\nOriginal: {cleaned_q}\nResolved: {resolved_question}\n"
-    )
-    sql_messages: list[dict[str, str]] = [
-        {"role": "system", "content": sql_system},
-        {"role": "user", "content": sql_user_prompt},
-    ]
-
-    val_res: ValidationResult | None = None
-    candidate_sql = ""
-    declared_cols: list[str] = []
-    sql_reasoning = ""
     repair_attempts = 0
     repair_errors: list[str] = []
+    val_res = validate_sql(
+        candidate_sql,
+        catalog=catalog,
+        db_path=settings.db_path,
+        timeout_sec=settings.query_timeout_sec,
+    )
 
-    for attempt in range(settings.max_sql_repair_attempts + 1):
-        sql_resp = llm_client.chat(sql_messages, expect_json=True)
-        add_usage((sql_resp.prompt_tokens, sql_resp.completion_tokens, sql_resp.total_tokens))
-        sql_json = sql_resp.parsed_json or {}
-
-        candidate_sql = str(sql_json.get("sql") or sql_resp.content or "").strip()
-        raw_tc = sql_json.get("tables_and_columns")
-        if isinstance(raw_tc, list):
-            declared_cols = [str(x) for x in raw_tc]
-        sql_reasoning = str(sql_json.get("reasoning") or "").strip()
+    last_json = first_json
+    while not val_res.ok and repair_attempts < settings.max_sql_repair_attempts:
+        repair_errors.append(val_res.error or "Unknown validation error")
+        repair_attempts += 1
+        messages.append({"role": "assistant", "content": json.dumps(last_json, ensure_ascii=False)})
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    f"Your SQL failed deterministic validation/dry-run with error:\n{val_res.error}\n"
+                    f"Fix ONLY the SQL using real tables/columns in schema.sql and return the JSON object "
+                    f"with capability='answer_from_query'."
+                ),
+            }
+        )
+        repair_resp = llm_client.chat(messages, expect_json=True)
+        add_usage((repair_resp.prompt_tokens, repair_resp.completion_tokens, repair_resp.total_tokens))
+        last_json = repair_resp.parsed_json or {}
+        candidate_sql = str(last_json.get("sql") or "").strip()
+        if isinstance(last_json.get("tables_and_columns"), list):
+            declared_cols = [str(x) for x in last_json["tables_and_columns"]]
+        if last_json.get("reasoning"):
+            sql_reasoning = str(last_json["reasoning"]).strip()
 
         val_res = validate_sql(
             candidate_sql,
@@ -327,24 +377,10 @@ def run_text_to_sql_pipeline(
             db_path=settings.db_path,
             timeout_sec=settings.query_timeout_sec,
         )
-        if val_res.ok:
-            break
 
-        repair_errors.append(val_res.error or "Unknown validation error")
-        if attempt < settings.max_sql_repair_attempts:
-            repair_attempts += 1
-            sql_messages.append({"role": "assistant", "content": json.dumps(sql_json, ensure_ascii=False)})
-            sql_messages.append(
-                {
-                    "role": "user",
-                    "content": (
-                        f"Your SQL failed deterministic validation/dry-run with error:\n{val_res.error}\n"
-                        f"Fix the SQL using ONLY real tables/columns in schema.sql and return strict JSON."
-                    ),
-                }
-            )
+    if not val_res.ok and val_res.error and (not repair_errors or repair_errors[-1] != val_res.error):
+        repair_errors.append(val_res.error)
 
-    assert val_res is not None
     control_loop.append(
         {
             "step": "3. Reason",
@@ -362,7 +398,9 @@ def run_text_to_sql_pipeline(
                 "detail": f"Validation/Dry-run rejected SQL after {repair_attempts} repair(s): {val_res.error}",
             }
         )
-        control_loop.append({"step": "5. Execute", "status": "blocked", "detail": "Not executed due to validation failure."})
+        control_loop.append(
+            {"step": "5. Execute", "status": "blocked", "detail": "Not executed due to validation failure."}
+        )
         control_loop.append({"step": "6. Verify", "status": "ok", "detail": "Safe validation error reported."})
 
         err_msg = (
@@ -373,7 +411,7 @@ def run_text_to_sql_pipeline(
         result = {
             "trace_id": trace_id,
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-            "prompt_versions": {"intent": "intent_v1", "sql": "sql_v1", "answer": "answer_v1"},
+            "prompt_versions": PROMPT_VERSIONS,
             "question": cleaned_q,
             "resolved_question": resolved_question,
             "language": language,
@@ -444,7 +482,7 @@ def run_text_to_sql_pipeline(
         result = {
             "trace_id": trace_id,
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-            "prompt_versions": {"intent": "intent_v1", "sql": "sql_v1", "answer": "answer_v1"},
+            "prompt_versions": PROMPT_VERSIONS,
             "question": cleaned_q,
             "resolved_question": resolved_question,
             "language": language,
@@ -490,7 +528,7 @@ def run_text_to_sql_pipeline(
     )
 
     # ------------------------------------------------------------------
-    # STEP 6: VERIFY & GROUNDED ANSWER FORMATTING
+    # STEP 6: VERIFY & GROUNDED ANSWER FORMATTING (LLM Call #2)
     # ------------------------------------------------------------------
     if exec_res.row_count == 0:
         answer_text = (
@@ -540,13 +578,12 @@ def run_text_to_sql_pipeline(
         }
     )
 
-    # Merge AST-extracted table.column list with LLM-declared list cleanly
     merged_columns = val_res.columns_used or declared_cols
 
     result = {
         "trace_id": trace_id,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-        "prompt_versions": {"intent": "intent_v1", "sql": "sql_v1", "answer": "answer_v1"},
+        "prompt_versions": PROMPT_VERSIONS,
         "question": cleaned_q,
         "resolved_question": resolved_question,
         "language": language,
@@ -592,6 +629,7 @@ def _build_non_query_response(
     intent: str,
     capability: str,
     answer: str,
+    grounded_entities: dict[str, Any],
     control_loop: list[dict[str, Any]],
     usage_totals: dict[str, int],
     total_start: float,
@@ -599,7 +637,7 @@ def _build_non_query_response(
     return {
         "trace_id": trace_id,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-        "prompt_versions": {"intent": "intent_v1", "sql": "sql_v1", "answer": "answer_v1"},
+        "prompt_versions": PROMPT_VERSIONS,
         "question": question,
         "resolved_question": resolved_question,
         "language": language,
@@ -633,7 +671,7 @@ def _build_non_query_response(
             "error": None,
         },
         "verification": {"grounding_checked": True, "passed": True, "unmatched_numbers": []},
-        "grounded_entities": {},
+        "grounded_entities": grounded_entities,
         "control_loop": control_loop,
         "llm_usage": usage_totals,
         "total_latency_ms": round((time.perf_counter() - total_start) * 1000.0, 2),
