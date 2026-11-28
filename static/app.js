@@ -2,6 +2,7 @@ const state = {
   history: [],
   currentTraceId: null,
   lastSql: "",
+  schemaRelations: [],
 };
 
 const PERSIAN_RE = /[\u0600-\u06FF]/;
@@ -31,10 +32,16 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   });
 });
 
-// Auto-direction on input
+// Auto-direction on input + Ctrl+Enter submit shortcut
 const questionInput = document.getElementById("questionInput");
 questionInput.addEventListener("input", () => {
   questionInput.dir = isPersian(questionInput.value) ? "rtl" : "ltr";
+});
+questionInput.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    document.getElementById("askForm").requestSubmit();
+  }
 });
 
 // Sample chips
@@ -51,6 +58,7 @@ document.getElementById("resetChatBtn").addEventListener("click", () => {
   state.history = [];
   renderHistory();
   questionInput.value = "";
+  questionInput.dir = "ltr";
   document.getElementById("resultArea").classList.add("hidden");
   document.getElementById("errorBox").classList.add("hidden");
 });
@@ -66,7 +74,15 @@ function renderHistory() {
   box.innerHTML = state.history
     .map((m) => {
       const dir = isPersian(m.content) ? "rtl" : "ltr";
-      return `<div class="history-turn" dir="${dir}"><strong>${escapeHtml(m.role)}:</strong> ${escapeHtml(m.content)}</div>`;
+      const roleClass = m.role === "user" ? "user" : "assistant";
+      const roleLabel = m.role === "user" ? "You" : "Assistant";
+      return `
+        <div class="chat-bubble ${roleClass}">
+          <div class="chat-role-row">
+            <span class="chat-role-badge">${roleLabel}</span>
+          </div>
+          <div class="chat-msg-text" dir="${dir}">${escapeHtml(m.content)}</div>
+        </div>`;
     })
     .join("");
   box.scrollTop = box.scrollHeight;
@@ -78,7 +94,7 @@ document.getElementById("copySqlBtn").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(state.lastSql);
     const btn = document.getElementById("copySqlBtn");
-    btn.textContent = "Copied!";
+    btn.textContent = "Copied ✓";
     setTimeout(() => (btn.textContent = "Copy SQL"), 1500);
   } catch (_) {}
 });
@@ -127,11 +143,14 @@ document.getElementById("askForm").addEventListener("submit", async (e) => {
       throw new Error(data.detail || `Request failed (${resp.status})`);
     }
 
-    // Update short-term history for clarification follow-ups
+    // Update short-term history and clear input for easy follow-ups
     state.history.push({ role: "user", content: question });
     state.history.push({ role: "assistant", content: data.answer || "" });
     if (state.history.length > 6) state.history = state.history.slice(-6);
     renderHistory();
+
+    questionInput.value = "";
+    questionInput.dir = "ltr";
 
     renderResult(data);
     resultArea.classList.remove("hidden");
@@ -146,9 +165,15 @@ document.getElementById("askForm").addEventListener("submit", async (e) => {
 });
 
 function capabilityPillClass(cap) {
-  if (cap === "answer_from_query") return "pill pill-green";
+  if (cap === "answer_from_query") return "pill pill-emerald";
   if (cap === "ask_clarifying_question") return "pill pill-amber";
   return "pill pill-red";
+}
+
+function answerCardAccentClass(cap) {
+  if (cap === "answer_from_query") return "card answer-card cap-query";
+  if (cap === "ask_clarifying_question") return "card answer-card cap-clarify";
+  return "card answer-card cap-refuse";
 }
 
 function renderResult(data) {
@@ -158,6 +183,8 @@ function renderResult(data) {
   document.getElementById("fbUpBtn").classList.remove("active");
   document.getElementById("fbDownBtn").classList.remove("active");
   document.getElementById("fbStatus").textContent = "";
+
+  document.getElementById("answerCard").className = answerCardAccentClass(data.capability);
 
   const ansEl = document.getElementById("answerBody");
   ansEl.textContent = data.answer || "";
@@ -207,7 +234,7 @@ function renderResult(data) {
     rowsTable.innerHTML = "";
   }
 
-  // Creative Auto-Chart (pure inline SVG, zero external CDN)
+  // Native HTML/CSS Auto-Chart (supports Persian & English cleanly)
   renderAutoChart(cols, rows);
 
   // Explainability panel
@@ -226,12 +253,13 @@ function renderResult(data) {
 
   const ver = data.verification || {};
   document.getElementById("metaVerification").innerHTML = ver.passed
-    ? `<span class="pill pill-green">Grounded ✓</span>`
+    ? `<span class="pill pill-emerald">Grounded ✓</span>`
     : `<span class="pill pill-amber">Unmatched numbers: ${escapeHtml((ver.unmatched_numbers || []).join(", "))}</span>`;
 
-  const tcList = (data.columns_used && data.columns_used.length)
-    ? data.columns_used
-    : data.tables_used || [];
+  const tcList =
+    data.columns_used && data.columns_used.length
+      ? data.columns_used
+      : data.tables_used || [];
   document.getElementById("metaTablesCols").textContent = tcList.length ? tcList.join(", ") : "none";
 
   const ge = data.grounded_entities || {};
@@ -242,7 +270,9 @@ function renderResult(data) {
     ...(ge.referees || []).map((r) => `${r.name_fa} (${r.referee_id})`),
     ...(ge.stadiums || []).map((s) => `${s.name_fa} (${s.stadium_id})`),
   ];
-  document.getElementById("metaEntities").textContent = entityTags.length ? entityTags.join(" · ") : "none";
+  document.getElementById("metaEntities").textContent = entityTags.length
+    ? entityTags.join(" · ")
+    : "none";
 
   // 6-step loop timeline
   const timeline = document.getElementById("loopTimeline");
@@ -250,7 +280,10 @@ function renderResult(data) {
     .map(
       (st) => `
       <div class="loop-step ${escapeHtml(st.status)}">
-        <div class="loop-step-title">${escapeHtml(st.step)}</div>
+        <div class="loop-step-title">
+          <span>${escapeHtml(st.step)}</span>
+          <span class="loop-step-status">${escapeHtml(st.status)}</span>
+        </div>
         <div>${escapeHtml(st.detail)}</div>
       </div>`
     )
@@ -258,6 +291,7 @@ function renderResult(data) {
 
   document.getElementById("dryRunBody").textContent = JSON.stringify(
     {
+      prompt_versions: data.prompt_versions || {},
       dry_run_plan: val.dry_run_plan || [],
       validation_error: val.error,
       repair_errors: val.repair_errors || [],
@@ -277,45 +311,51 @@ function renderAutoChart(cols, rows) {
     return;
   }
 
-  // Pick first text column as label and last numeric column (that isn't an ID/round) as value
-  let labelIdx = -1;
+  // Pick text label columns (combine player + team if 2 text cols) and last numeric metric
+  const textIndices = [];
   let valueIdx = -1;
   for (let c = 0; c < cols.length; c++) {
     const colLow = cols[c].toLowerCase();
     const isNum = rows.every((r) => typeof r[c] === "number" && !Number.isNaN(r[c]));
-    if (!isNum && labelIdx === -1) labelIdx = c;
-    if (isNum && !colLow.endsWith("_id") && colLow !== "round" && colLow !== "match_id") {
+    if (!isNum && textIndices.length < 2) textIndices.push(c);
+    if (
+      isNum &&
+      !colLow.endsWith("_id") &&
+      colLow !== "round" &&
+      colLow !== "match_id" &&
+      colLow !== "added_time"
+    ) {
       valueIdx = c;
     }
   }
-  if (labelIdx === -1 || valueIdx === -1) {
+  if (!textIndices.length || valueIdx === -1) {
     card.classList.add("hidden");
     container.innerHTML = "";
     return;
   }
 
-  const items = rows.map((r) => ({ label: String(r[labelIdx]), value: Number(r[valueIdx]) }));
+  const items = rows.map((r) => {
+    const label =
+      textIndices.length === 2
+        ? `${r[textIndices[0]]} · ${r[textIndices[1]]}`
+        : String(r[textIndices[0]]);
+    return { label, value: Number(r[valueIdx]) };
+  });
   const maxVal = Math.max(...items.map((x) => Math.abs(x.value)), 1);
-  const rowH = 30;
-  const width = 620;
-  const labelW = 190;
-  const barMaxW = 340;
-  const height = items.length * rowH + 24;
 
-  const bars = items
+  container.innerHTML = items
     .map((it, idx) => {
-      const y = 14 + idx * rowH;
-      const bw = Math.max(2, Math.round((Math.max(0, it.value) / maxVal) * barMaxW));
-      const shortLabel = it.label.length > 24 ? it.label.slice(0, 23) + "…" : it.label;
+      const pct = Math.max(4, Math.round((Math.max(0, it.value) / maxVal) * 100));
+      const dir = isPersian(it.label) ? "rtl" : "ltr";
       return `
-        <text x="${labelW - 10}" y="${y + 15}" text-anchor="end" font-size="12" fill="#0f172a">${escapeHtml(shortLabel)}</text>
-        <rect x="${labelW}" y="${y + 2}" width="${bw}" height="18" rx="4" fill="#2563eb" />
-        <text x="${labelW + bw + 8}" y="${y + 15}" font-size="12" font-weight="600" fill="#1e293b">${escapeHtml(it.value)}</text>
-      `;
+        <div class="bar-row">
+          <span class="bar-rank">#${idx + 1}</span>
+          <span class="bar-label" dir="${dir}" title="${escapeHtml(it.label)}">${escapeHtml(it.label)}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+          <span class="bar-val">${escapeHtml(it.value)}</span>
+        </div>`;
     })
     .join("");
-
-  container.innerHTML = `<svg width="100%" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">${bars}</svg>`;
   card.classList.remove("hidden");
 }
 
@@ -329,6 +369,12 @@ async function loadHealth() {
     document.getElementById("traceCountBadge").textContent = String(
       (h.trace_stats && h.trace_stats.total_traces) || 0
     );
+    if (h.stats) {
+      document.getElementById("statTeams").textContent = String(h.stats.teams ?? 18);
+      document.getElementById("statPlayed").textContent = String(h.stats.finished_matches ?? 95);
+      document.getElementById("statTotalMatches").textContent = String(h.stats.total_matches ?? 306);
+      document.getElementById("statPlayers").textContent = String(h.stats.players ?? 531);
+    }
   } catch (_) {}
 }
 
@@ -339,51 +385,95 @@ async function loadTraces() {
   const st = data.stats || {};
   const byCap = st.by_capability || {};
   document.getElementById("traceStatsBar").innerHTML = `
-    <span class="pill pill-blue">Total: ${st.total_traces || 0}</span>
-    <span class="pill pill-green">answer_from_query: ${byCap.answer_from_query || 0}</span>
+    <span class="pill pill-sky">Total: ${st.total_traces || 0}</span>
+    <span class="pill pill-emerald">answer_from_query: ${byCap.answer_from_query || 0}</span>
     <span class="pill pill-amber">ask_clarifying_question: ${byCap.ask_clarifying_question || 0}</span>
     <span class="pill pill-red">refuse_write: ${byCap.refuse_write || 0}</span>
     <span class="pill pill-red">refuse_out_of_scope: ${byCap.refuse_out_of_scope || 0}</span>
     <span class="pill pill-muted">👍 ${st.feedback_up || 0} · 👎 ${st.feedback_down || 0}</span>
   `;
+
+  const traces = data.traces || [];
   const list = document.getElementById("tracesList");
-  list.innerHTML = (data.traces || [])
-    .map(
-      (t) => `
-      <div class="trace-item">
-        <div class="card-head">
-          <strong>${escapeHtml(t.question)}</strong>
-          <div>
+  if (!traces.length) {
+    list.innerHTML = `<p style="color:#64748b;font-size:0.9rem;">No queries executed yet. Ask a question in the first tab to populate traces.</p>`;
+    return;
+  }
+
+  list.innerHTML = traces
+    .map((t) => {
+      const qDir = isPersian(t.question) ? "rtl" : "ltr";
+      const aDir = isPersian(t.answer) ? "rtl" : "ltr";
+      const fbBadge =
+        t.feedback && t.feedback.rating
+          ? `<span class="pill pill-sky">${t.feedback.rating === "up" ? "👍 Accurate" : "👎 Issue"}</span>`
+          : "";
+      return `
+        <div class="trace-item">
+          <div class="trace-question" dir="${qDir}">${escapeHtml(t.question)}</div>
+          <div class="trace-meta-row">
             <span class="${capabilityPillClass(t.capability)}">${escapeHtml(t.capability)}</span>
             <span class="pill pill-muted">${escapeHtml(t.intent)}</span>
             <span class="pill pill-muted">${t.execution ? t.execution.row_count : 0} rows</span>
+            <span class="pill pill-muted">${t.total_latency_ms || 0} ms</span>
+            ${fbBadge}
           </div>
-        </div>
-        ${t.sql ? `<pre class="sql-code">${escapeHtml(t.sql)}</pre>` : ""}
-        <div style="margin-top:6px;font-size:0.86rem;color:#334155;">${escapeHtml(t.answer)}</div>
-      </div>`
-    )
+          ${t.sql ? `<pre class="sql-code" style="border-radius:8px;">${escapeHtml(t.sql)}</pre>` : ""}
+          <div class="trace-answer" dir="${aDir}">${escapeHtml(t.answer)}</div>
+        </div>`;
+    })
     .join("");
 }
 
 document.getElementById("refreshTracesBtn").addEventListener("click", loadTraces);
 
-let schemaLoaded = false;
+function renderSchema(filterText = "") {
+  const q = filterText.trim().toLowerCase();
+  const filtered = state.schemaRelations.filter(
+    (rel) =>
+      !q ||
+      rel.name.toLowerCase().includes(q) ||
+      rel.columns.some((c) => c.toLowerCase().includes(q))
+  );
+  const tables = filtered.filter((r) => r.type === "table");
+  const views = filtered.filter((r) => r.type === "view");
+
+  document.getElementById("tablesCountPill").textContent = String(tables.length);
+  document.getElementById("viewsCountPill").textContent = String(views.length);
+
+  const renderGroup = (items) =>
+    items.length
+      ? items
+          .map(
+            (rel) => `
+          <div class="schema-box">
+            <h4>
+              <span>${escapeHtml(rel.name)}</span>
+              <span class="pill ${rel.type === "view" ? "pill-sky" : "pill-emerald"}">${escapeHtml(rel.type)}</span>
+            </h4>
+            <div class="schema-cols">
+              ${rel.columns.map((c) => `<span class="col-tag">${escapeHtml(c)}</span>`).join("")}
+            </div>
+          </div>`
+          )
+          .join("")
+      : `<p style="color:#64748b;font-size:0.86rem;">No matching items.</p>`;
+
+  document.getElementById("schemaTablesGrid").innerHTML = renderGroup(tables);
+  document.getElementById("schemaViewsGrid").innerHTML = renderGroup(views);
+}
+
+document.getElementById("schemaSearchInput").addEventListener("input", (e) => {
+  renderSchema(e.target.value);
+});
+
 async function loadSchema() {
-  if (schemaLoaded) return;
+  if (state.schemaRelations.length) return;
   const res = await fetch("/api/schema");
   if (!res.ok) return;
   const data = await res.json();
-  schemaLoaded = true;
-  document.getElementById("schemaGrid").innerHTML = (data.relations || [])
-    .map(
-      (rel) => `
-      <div class="schema-box">
-        <h4><span>${escapeHtml(rel.name)}</span><span class="pill pill-muted">${escapeHtml(rel.type)}</span></h4>
-        <div>${rel.columns.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ")}</div>
-      </div>`
-    )
-    .join("");
+  state.schemaRelations = data.relations || [];
+  renderSchema();
 }
 
 loadHealth();

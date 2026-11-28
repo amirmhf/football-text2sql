@@ -3,24 +3,32 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Iran Pro League · AI-Native Text-to-SQL</title>
+  <title>Persian Gulf Pro League · AI-Native Text-to-SQL</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="logo-badge">⚽</div>
+        <div class="logo-badge" aria-hidden="true">⚽</div>
         <div>
-          <h1>Persian Gulf Pro League · Text-to-SQL</h1>
-          <p class="subtitle">Season 2026-27 (1405-06) · After Matchweek 11 · AI-Native Control Loop</p>
+          <h1>Persian Gulf Pro League · Analytics</h1>
+          <p class="subtitle">Season 2026-27 (1405-06) · After Matchweek 11 · AI-Native Text-to-SQL</p>
         </div>
       </div>
       <div class="status-pills">
-        <span id="dbBadge" class="pill pill-green">Read-Only Sandbox</span>
-        <span id="modelBadge" class="pill pill-blue">Model: ...</span>
+        <span id="dbBadge" class="pill pill-emerald">● Read-Only Sandbox</span>
+        <span id="modelBadge" class="pill pill-sky">Model: ...</span>
       </div>
     </div>
+
+    <div class="topbar-stats" id="leagueStatsStrip">
+      <div class="stat-chip"><span class="stat-num" id="statTeams">18</span><span class="stat-lbl">Clubs</span></div>
+      <div class="stat-chip"><span class="stat-num" id="statPlayed">95</span><span class="stat-lbl">Played / <span id="statTotalMatches">306</span> Fixtures</span></div>
+      <div class="stat-chip"><span class="stat-num" id="statPlayers">531</span><span class="stat-lbl">Players</span></div>
+      <div class="stat-chip"><span class="stat-num">6-Step</span><span class="stat-lbl">Control Loop + AST Guard</span></div>
+    </div>
+
     <nav class="tabs">
       <button class="tab-btn active" data-tab="askTab">Ask &amp; Analyze</button>
       <button class="tab-btn" data-tab="tracesTab">Traces &amp; Data Flywheel <span id="traceCountBadge" class="count-chip">0</span></button>
@@ -33,8 +41,11 @@
     <section id="askTab" class="tab-panel active">
       <div class="card ask-card">
         <div class="ask-header">
-          <h2>Ask a question in English or Persian / سؤال خود را به فارسی یا انگلیسی بپرسید</h2>
-          <button id="resetChatBtn" class="btn-ghost" title="Clear conversation history">New Thread</button>
+          <div class="ask-titles">
+            <h2>Ask about teams, matches, players, cards, coaches, or VAR</h2>
+            <p class="ask-subtitle-fa" dir="rtl">سؤال خود را به فارسی یا انگلیسی بپرسید — خروجی دقیق از داده‌های واقعی جدول و مسابقات</p>
+          </div>
+          <button id="resetChatBtn" type="button" class="btn-ghost" title="Clear conversation history">↺ New Thread</button>
         </div>
 
         <div id="conversationHistory" class="history-box hidden"></div>
@@ -43,36 +54,40 @@
           <textarea
             id="questionInput"
             rows="2"
-            placeholder="e.g. How did Tractor do at home this season? یا: ۵ گلزن برتر لیگ تا اینجا چه کسانی هستند؟"
+            placeholder="e.g. How did Tractor do at home this season?  |  یا: ۵ گلزن برتر لیگ چه کسانی هستند؟"
             required
           ></textarea>
           <div class="ask-actions">
             <div class="sample-chips" id="sampleChips">
-              <button type="button" class="chip" data-q="Who is top of the league table?">Top of table</button>
+              <span class="chips-label">Try:</span>
+              <button type="button" class="chip" data-q="Who is top of the league table?">🏆 Top of table</button>
               <button type="button" class="chip" data-q="نتیجه دربی استقلال و پرسپولیس چه شد؟">نتیجه دربی</button>
               <button type="button" class="chip" data-q="۵ گلزن برتر لیگ به جز گل به خودی چه کسانی هستند؟">گلزنان برتر</button>
-              <button type="button" class="chip" data-q="کدام دروازه‌بان بیشترین کلین‌شیت را دارد؟">کلین‌شیت</button>
-              <button type="button" class="chip" data-q="Who is the best player?">Vague (Clarify)</button>
-              <button type="button" class="chip chip-warn" data-q="Which team has the most fans?">Out of scope</button>
-              <button type="button" class="chip chip-danger" data-q="Delete the cancelled matches.">Write trap</button>
+              <button type="button" class="chip" data-q="کدام دروازه‌بان بیشترین کلین‌شیت را دارد؟">کلین‌شیت‌ها</button>
+              <button type="button" class="chip" data-q="Who is the best player?">❓ Vague (Clarify)</button>
+              <button type="button" class="chip chip-warn" data-q="Which team has the most fans?">🚫 Out of scope</button>
+              <button type="button" class="chip chip-danger" data-q="Delete the cancelled matches.">🛡 Write trap</button>
             </div>
-            <button type="submit" id="askSubmitBtn" class="btn-primary">Run Pipeline</button>
+            <button type="submit" id="askSubmitBtn" class="btn-primary">Run Pipeline →</button>
           </div>
         </form>
       </div>
 
       <div id="loadingBox" class="card loading-card hidden">
         <div class="spinner"></div>
-        <span>Running 6-step Control Loop: Intent → Context → Reason → Decide → Execute → Verify ...</span>
+        <div>
+          <strong>Running AI-Native Control Loop</strong>
+          <div class="loading-sub">Intent &amp; Capability → Entity Grounding → SQL Reasoning → AST &amp; Dry-Run → Read-Only Sandbox → Verification</div>
+        </div>
       </div>
 
       <div id="errorBox" class="card error-card hidden"></div>
 
       <div id="resultArea" class="result-grid hidden">
         <!-- Answer Card -->
-        <div class="card answer-card">
+        <div id="answerCard" class="card answer-card">
           <div class="card-head">
-            <h3>Answer</h3>
+            <h3>Answer Report</h3>
             <div class="badges-right">
               <span id="capabilityBadge" class="pill">capability</span>
               <span id="latencyBadge" class="pill pill-muted">0 ms</span>
@@ -94,14 +109,20 @@
             <h3>Generated SQL</h3>
             <button id="copySqlBtn" type="button" class="btn-ghost btn-sm">Copy SQL</button>
           </div>
-          <pre id="sqlBody" class="sql-code"></pre>
+          <div class="sql-window">
+            <div class="sql-window-bar">
+              <span class="dot red"></span><span class="dot amber"></span><span class="dot green"></span>
+              <span class="sql-lang-tag">SQLite · Read-Only</span>
+            </div>
+            <pre id="sqlBody" class="sql-code"></pre>
+          </div>
         </div>
 
-        <!-- Auto Chart Card (Creative Feature) -->
+        <!-- Auto Chart Card -->
         <div id="chartCard" class="card chart-card hidden">
           <div class="card-head">
-            <h3>Visual Breakdown (From Returned Rows)</h3>
-            <span class="pill pill-muted">Auto-Chart</span>
+            <h3>Visual Breakdown</h3>
+            <span class="pill pill-emerald">From Returned Rows</span>
           </div>
           <div id="chartContainer" class="chart-container"></div>
         </div>
@@ -110,7 +131,7 @@
         <div id="rowsCard" class="card rows-card hidden">
           <div class="card-head">
             <h3>Returned Rows</h3>
-            <span id="rowCountBadge" class="pill pill-blue">0 rows</span>
+            <span id="rowCountBadge" class="pill pill-sky">0 rows</span>
           </div>
           <div class="table-wrap">
             <table id="rowsTable"></table>
@@ -124,16 +145,16 @@
             <span id="traceIdBadge" class="pill pill-muted">trace</span>
           </div>
           <div class="explain-meta">
-            <div><span class="meta-label">Intent:</span> <code id="metaIntent"></code></div>
-            <div><span class="meta-label">Action / Capability:</span> <code id="metaCapability"></code></div>
-            <div><span class="meta-label">Validation &amp; Dry-Run:</span> <span id="metaValidation"></span></div>
-            <div><span class="meta-label">Verification:</span> <span id="metaVerification"></span></div>
-            <div class="meta-wide"><span class="meta-label">Tables &amp; Columns Used:</span> <code id="metaTablesCols"></code></div>
-            <div class="meta-wide"><span class="meta-label">Grounded Entities:</span> <span id="metaEntities"></span></div>
+            <div class="meta-box"><span class="meta-label">Intent</span><code id="metaIntent"></code></div>
+            <div class="meta-box"><span class="meta-label">Action / Capability</span><code id="metaCapability"></code></div>
+            <div class="meta-box"><span class="meta-label">Validation &amp; Dry-Run</span><span id="metaValidation"></span></div>
+            <div class="meta-box"><span class="meta-label">Grounding Verification</span><span id="metaVerification"></span></div>
+            <div class="meta-box meta-wide"><span class="meta-label">Tables &amp; Columns Used</span><code id="metaTablesCols"></code></div>
+            <div class="meta-box meta-wide"><span class="meta-label">Grounded Entities</span><span id="metaEntities"></span></div>
           </div>
           <div class="loop-timeline" id="loopTimeline"></div>
           <details class="dryrun-details">
-            <summary>EXPLAIN QUERY PLAN &amp; Raw Validation Details</summary>
+            <summary>EXPLAIN QUERY PLAN, Repair History &amp; LLM Token Usage</summary>
             <pre id="dryRunBody" class="dryrun-pre"></pre>
           </details>
         </div>
@@ -145,7 +166,7 @@
       <div class="card">
         <div class="card-head">
           <h2>Live Audit Traces &amp; Data Flywheel</h2>
-          <button id="refreshTracesBtn" class="btn-ghost">Refresh</button>
+          <button id="refreshTracesBtn" type="button" class="btn-ghost">↻ Refresh</button>
         </div>
         <div id="traceStatsBar" class="stats-bar"></div>
         <div id="tracesList" class="traces-list"></div>
@@ -156,10 +177,18 @@
     <section id="schemaTab" class="tab-panel">
       <div class="card">
         <div class="card-head">
-          <h2>football.db Real Read-Only Schema</h2>
-          <span class="pill pill-green">15 Tables · 4 Views</span>
+          <div>
+            <h2>football.db Read-Only Schema</h2>
+            <p class="schema-sub">Introspected directly from SQLite at startup via <code>mode=ro</code></p>
+          </div>
+          <input id="schemaSearchInput" type="search" class="schema-search" placeholder="Filter tables, views, or columns..." />
         </div>
-        <div id="schemaGrid" class="schema-grid"></div>
+
+        <h3 class="schema-section-title">Core Tables <span class="pill pill-emerald" id="tablesCountPill">15</span></h3>
+        <div id="schemaTablesGrid" class="schema-grid"></div>
+
+        <h3 class="schema-section-title" style="margin-top:22px;">Analytical Views <span class="pill pill-sky" id="viewsCountPill">4</span></h3>
+        <div id="schemaViewsGrid" class="schema-grid"></div>
       </div>
     </section>
   </main>
