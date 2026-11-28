@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Persian Gulf Pro League · AI-Native Text-to-SQL</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚽</text></svg>" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -42,8 +43,8 @@
       <div class="card ask-card">
         <div class="ask-header">
           <div class="ask-titles">
-            <h2>Ask about teams, matches, players, cards, coaches, or VAR</h2>
-            <p class="ask-subtitle-fa" dir="rtl">سؤال خود را به فارسی یا انگلیسی بپرسید — خروجی دقیق از داده‌های واقعی جدول و مسابقات</p>
+            <h2>Ask about matches, standings, players, cards, coaches, or VAR</h2>
+            <p class="ask-subtitle">Supports both English and Persian questions — grounded strictly in SQL query results.</p>
           </div>
           <button id="resetChatBtn" type="button" class="btn-ghost" title="Clear conversation history">↺ New Thread</button>
         </div>
@@ -53,20 +54,20 @@
         <form id="askForm" class="ask-form">
           <textarea
             id="questionInput"
+            dir="auto"
             rows="2"
-            placeholder="e.g. How did Tractor do at home this season?  |  یا: ۵ گلزن برتر لیگ چه کسانی هستند؟"
+            placeholder="Ask in English or Persian (e.g. How did Tractor do at home this season?)"
             required
           ></textarea>
           <div class="ask-actions">
             <div class="sample-chips" id="sampleChips">
-              <span class="chips-label">Try:</span>
-              <button type="button" class="chip" data-q="Who is top of the league table?">🏆 Top of table</button>
+              <span class="chips-label">Examples:</span>
+              <button type="button" class="chip" data-q="Who is top of the league table?">League leader</button>
+              <button type="button" class="chip" data-q="How did Tractor do at home this season?">Tractor at home</button>
+              <button type="button" class="chip" data-q="How many VAR decisions of each kind were there?">VAR decisions</button>
               <button type="button" class="chip" data-q="نتیجه دربی استقلال و پرسپولیس چه شد؟">نتیجه دربی</button>
               <button type="button" class="chip" data-q="۵ گلزن برتر لیگ به جز گل به خودی چه کسانی هستند؟">گلزنان برتر</button>
               <button type="button" class="chip" data-q="کدام دروازه‌بان بیشترین کلین‌شیت را دارد؟">کلین‌شیت‌ها</button>
-              <button type="button" class="chip" data-q="Who is the best player?">❓ Vague (Clarify)</button>
-              <button type="button" class="chip chip-warn" data-q="Which team has the most fans?">🚫 Out of scope</button>
-              <button type="button" class="chip chip-danger" data-q="Delete the cancelled matches.">🛡 Write trap</button>
             </div>
             <button type="submit" id="askSubmitBtn" class="btn-primary">Run Pipeline →</button>
           </div>

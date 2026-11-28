@@ -211,7 +211,7 @@ body {
   font-size: 1.05rem;
 }
 
-.ask-subtitle-fa {
+.ask-subtitle {
   margin: 3px 0 0;
   font-size: 0.86rem;
   color: var(--muted);
@@ -574,6 +574,8 @@ body {
   color: var(--code-fg);
   padding: 14px;
   overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: 0.85rem;
   line-height: 1.55;
   direction: ltr;
@@ -627,7 +629,7 @@ tbody tr:hover {
 
 .bar-row {
   display: grid;
-  grid-template-columns: 28px minmax(110px, 1.1fr) minmax(120px, 2fr) auto;
+  grid-template-columns: 28px minmax(160px, 1.5fr) minmax(110px, 1.6fr) auto;
   align-items: center;
   gap: 10px;
   font-size: 0.86rem;
@@ -643,9 +645,9 @@ tbody tr:hover {
 .bar-label {
   font-weight: 600;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .bar-track {
@@ -897,4 +899,20 @@ tbody tr:hover {
 
 .hidden {
   display: none !important;
+}
+
+.btn-copy-inline {
+  margin-left: 10px;
+  background: #1e293b;
+  color: #cbd5e1;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  padding: 2px 9px;
+  font-size: 0.74rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+.btn-copy-inline:hover {
+  background: #334155;
+  color: #ffffff;
 }

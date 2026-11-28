@@ -3,12 +3,23 @@ const state = {
   currentTraceId: null,
   lastSql: "",
   schemaRelations: [],
+  loadedTraces: [],
 };
 
 const PERSIAN_RE = /[\u0600-\u06FF]/;
 
 function isPersian(text) {
   return PERSIAN_RE.test(text || "");
+}
+
+function formatSqlForDisplay(sql) {
+  if (!sql) return "";
+  if (sql.includes("\n")) return sql;
+  if (sql.length < 72) return sql;
+  return sql.replace(
+    /\s+(FROM|LEFT JOIN|INNER JOIN|RIGHT JOIN|JOIN|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT)\b/g,
+    "\n$1"
+  );
 }
 
 function escapeHtml(str) {
@@ -34,9 +45,12 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 
 // Auto-direction on input + Ctrl+Enter submit shortcut
 const questionInput = document.getElementById("questionInput");
-questionInput.addEventListener("input", () => {
-  questionInput.dir = isPersian(questionInput.value) ? "rtl" : "ltr";
-});
+function syncInputDirection() {
+  const val = questionInput.value || "";
+  questionInput.dir = val.trim() ? (isPersian(val) ? "rtl" : "ltr") : "ltr";
+}
+syncInputDirection();
+questionInput.addEventListener("input", syncInputDirection);
 questionInput.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
@@ -199,7 +213,7 @@ function renderResult(data) {
 
   const sqlEl = document.getElementById("sqlBody");
   sqlEl.textContent = data.sql
-    ? data.sql
+    ? formatSqlForDisplay(data.sql)
     : `-- No SQL generated or executed (${data.capability})`;
 
   // Rows table
@@ -284,7 +298,7 @@ function renderResult(data) {
           <span>${escapeHtml(st.step)}</span>
           <span class="loop-step-status">${escapeHtml(st.status)}</span>
         </div>
-        <div>${escapeHtml(st.detail)}</div>
+        <div dir="${isPersian(st.detail) ? 'rtl' : 'ltr'}">${escapeHtml(st.detail)}</div>
       </div>`
     )
     .join("");
@@ -394,6 +408,7 @@ async function loadTraces() {
   `;
 
   const traces = data.traces || [];
+  state.loadedTraces = traces;
   const list = document.getElementById("tracesList");
   if (!traces.length) {
     list.innerHTML = `<p style="color:#64748b;font-size:0.9rem;">No queries executed yet. Ask a question in the first tab to populate traces.</p>`;
@@ -401,13 +416,23 @@ async function loadTraces() {
   }
 
   list.innerHTML = traces
-    .map((t) => {
+    .map((t, idx) => {
       const qDir = isPersian(t.question) ? "rtl" : "ltr";
       const aDir = isPersian(t.answer) ? "rtl" : "ltr";
       const fbBadge =
         t.feedback && t.feedback.rating
           ? `<span class="pill pill-sky">${t.feedback.rating === "up" ? "👍 Accurate" : "👎 Issue"}</span>`
           : "";
+      const sqlBlock = t.sql
+        ? `<div class="sql-window" style="margin-top:8px;">
+             <div class="sql-window-bar">
+               <span class="dot red"></span><span class="dot amber"></span><span class="dot green"></span>
+               <span class="sql-lang-tag">SQLite · Read-Only</span>
+               <button type="button" class="btn-copy-inline" data-trace-copy="${idx}">Copy SQL</button>
+             </div>
+             <pre class="sql-code">${escapeHtml(formatSqlForDisplay(t.sql))}</pre>
+           </div>`
+        : "";
       return `
         <div class="trace-item">
           <div class="trace-question" dir="${qDir}">${escapeHtml(t.question)}</div>
@@ -418,11 +443,24 @@ async function loadTraces() {
             <span class="pill pill-muted">${t.total_latency_ms || 0} ms</span>
             ${fbBadge}
           </div>
-          ${t.sql ? `<pre class="sql-code" style="border-radius:8px;">${escapeHtml(t.sql)}</pre>` : ""}
+          ${sqlBlock}
           <div class="trace-answer" dir="${aDir}">${escapeHtml(t.answer)}</div>
         </div>`;
     })
     .join("");
+
+  list.querySelectorAll("[data-trace-copy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.traceCopy);
+      const rawSql = state.loadedTraces[idx] && state.loadedTraces[idx].sql;
+      if (!rawSql) return;
+      try {
+        await navigator.clipboard.writeText(rawSql);
+        btn.textContent = "Copied ✓";
+        setTimeout(() => (btn.textContent = "Copy SQL"), 1500);
+      } catch (_) {}
+    });
+  });
 }
 
 document.getElementById("refreshTracesBtn").addEventListener("click", loadTraces);
